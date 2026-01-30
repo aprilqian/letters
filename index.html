@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>时光信箱 - 联调版 V2.3</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Noto Serif SC', serif; background-color: #1a1a1a; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; overflow: hidden; }
+        #app { width: 390px; height: 844px; background: #dccdb4; border-radius: 45px; border: 8px solid #222; position: relative; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); }
+        textarea:focus, input:focus, select:focus { outline: none !important; box-shadow: none !important; }
+        .paper-bg { background: #f4f1ea url('https://www.transparenttextures.com/patterns/parchment.png'); box-shadow: inset 0 0 80px rgba(188, 155, 112, 0.15); }
+        .warm-glow { box-shadow: 0 0 50px rgba(255, 165, 0, 0.05) inset; }
+        .wrinkled-btn { background: #d2b48c; color: #5d4037; box-shadow: 2px 2px 0px #b08d57, inset 0 0 10px rgba(0,0,0,0.1); clip-path: polygon(2% 5%, 98% 2%, 99% 95%, 50% 98%, 1% 94%); transition: transform 0.2s; }
+        .wrinkled-btn:active { transform: scale(0.98) rotate(0.5deg); }
+        .burning-item { animation: burnAwayItem 2.0s forwards ease-in; pointer-events: none; }
+        @keyframes burnAwayItem {
+            0% { transform: scale(1); filter: brightness(1) sepia(0); }
+            30% { filter: brightness(1.2) sepia(0.5) saturate(2); box-shadow: 0 0 15px #ff4500; }
+            100% { transform: scale(0.8); opacity: 0; clip-path: inset(100% 0 0 0); }
+        }
+        .pigeon-red { color: #ff4500 !important; filter: drop-shadow(0 0 8px #ff4500); animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+        .wax-seal { width: 44px; height: 44px; background: #8b0000; border-radius: 50%; border: 2px solid #700000; color: #d4af37; font-size: 10px; display: flex; align-items: center; justify-content: center; transform: rotate(-15deg); font-weight: bold; flex-shrink: 0; }
+        .wax-seal.broken { opacity: 0.3; clip-path: polygon(0% 0%, 100% 0%, 100% 45%, 0% 55%); }
+        .envelope { background: #c3a478; border: 1px solid #b09165; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .custom-checkbox { width: 18px; height: 18px; border: 1px solid #8b0000; border-radius: 3px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+        .custom-checkbox.checked { background: #8b0000; }
+        .custom-checkbox.checked::after { content: '✓'; color: white; font-size: 12px; }
+        .time-picker-select { @apply bg-transparent border-b border-gray-400 py-1 text-[11px] focus:outline-none appearance-none cursor-pointer text-center text-[#5d4037]; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <section v-if="currentPage === 2" class="h-full paper-bg p-8 pt-20 flex flex-col warm-glow relative">
+        <div v-if="hasSentToday" class="absolute inset-0 bg-white/60 z-50 flex flex-col items-center justify-center p-12 text-center">
+            <p class="text-sm text-[#5d4037]">“新的信纸明天到达。”</p>
+            <button @click="currentPage = 1" class="mt-4 text-xs underline opacity-50 text-[#5d4037]">回到信箱玄关</button>
+        </div>
+        <div class="flex justify-between items-center mb-6">
+            <button @click="currentPage = 1" class="text-xs text-gray-400">收起信纸</button>
+            <span class="text-[10px] opacity-30 italic">手工麻纸</span>
+        </div>
+        <textarea v-model="draftContent" placeholder="在此刻，留下不会消逝的文字..." 
+            class="flex-grow bg-transparent border-none focus:ring-0 text-xl leading-loose italic no-scrollbar resize-none font-serif text-[#333] transition-all"></textarea>
+        <div class="mt-4 pt-4 border-t border-gray-200">
+            <button @click="stepToEnvelope" class="w-full py-5 wrinkled-btn font-bold tracking-widest text-sm">装入信封</button>
+        </div>
+
+        <div v-if="isEnveloping" class="absolute inset-0 bg-black/40 z-[60] flex items-center justify-center p-6 text-center">
+            <div class="envelope w-full p-8 rounded shadow-2xl flex flex-col items-center">
+                <div class="text-[10px] uppercase tracking-widest mb-8 text-gray-600">Time Capsule</div>
+                <div class="w-full space-y-6 text-left">
+                    <div>
+                        <label class="text-[9px] text-gray-500 block mb-2">收件人</label>
+                        <select v-model="selectedRecipient" class="w-full bg-transparent border-b border-gray-400 py-1 text-sm focus:outline-none text-[#5d4037]">
+                            <option value="自己">寄给：未来的自己</option>
+                            <option v-if="myTargetId" :value="myTargetId">寄给：唯一外部联系人 ({{ myTargetId }})</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-[9px] text-gray-500 block mb-2">送达时间 (只能选择未来)</label>
+                        <div class="flex gap-1 justify-between">
+                            <select v-model="timePick.y" class="time-picker-select w-14"><option v-for="y in [2026,2027,2028,2029,2030]" :key="y" :value="y">{{y}}</option></select>
+                            <select v-model="timePick.m" class="time-picker-select w-10"><option v-for="m in 12" :key="m" :value="m">{{m}}</option></select>
+                            <select v-model="timePick.d" class="time-picker-select w-10"><option v-for="d in 31" :key="d" :value="d">{{d}}</option></select>
+                            <select v-model="timePick.h" class="time-picker-select w-10"><option v-for="h in 24" :key="h" :value="h-1">{{h-1}}</option></select>
+                            <select v-model="timePick.min" class="time-picker-select w-10"><option v-for="min in 60" :key="min" :value="min-1">{{min-1}}</option></select>
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-12 w-full flex flex-col gap-3">
+                    <button @click="handleFinalSend" class="w-full py-3 bg-[#8b0000] text-white rounded text-xs tracking-[0.3em]">盖上火漆并寄出</button>
+                    <button @click="isEnveloping = false" class="w-full py-2 text-[10px] text-gray-500">返回修改内容</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section v-if="currentPage === 1" class="h-full p-10 flex flex-col items-center justify-between py-24">
+        <div class="text-center">
+            <h1 class="text-2xl tracking-[0.4em] font-bold text-gray-800">时光信箱</h1>
+            <p class="text-[10px] mt-2 opacity-40 italic">“落笔即永恒，投递即宿命”</p>
+            <p class="text-[8px] mt-1 text-gray-400">ID: {{ myId }}</p>
+        </div>
+        <div class="grid grid-cols-2 gap-12">
+            <div @click="currentPage = 2" class="flex flex-col items-center cursor-pointer">
+                <div class="w-20 h-20 bg-[#f4f1ea] rounded-xl shadow-md flex items-center justify-center mb-2">📜</div>
+                <span class="text-xs">展开信纸</span>
+            </div>
+            <div @click="fetchInbox" class="flex flex-col items-center cursor-pointer">
+                <div class="w-20 h-20 bg-[#f4f1ea] rounded-xl shadow-md flex items-center justify-center mb-2">📥</div>
+                <span class="text-xs">打开信箱</span>
+            </div>
+        </div>
+        <div @click="currentPage = 5" class="flex flex-col items-center cursor-pointer">
+            <div :class="['text-5xl transition-all duration-1000', isMutual ? 'pigeon-red' : 'text-gray-400']">🕊️</div>
+            <p class="text-[9px] mt-4 text-gray-500">鸽巢</p>
+        </div>
+    </section>
+
+    <section v-if="currentPage === 3" class="h-full bg-[#e8e2d6] p-6 pt-20 flex flex-col relative">
+        <div class="flex justify-between items-center mb-6">
+            <button @click="currentPage = 1" class="text-xs text-gray-500">回到信箱玄关</button>
+            <h2 class="text-sm font-bold opacity-70">阅览室</h2>
+        </div>
+        <div class="flex flex-col gap-4 mb-6">
+            <div class="flex gap-2">
+                <button v-for="f in ['全部', '自己', '唯一外部联系人']" :key="f" @click="currentFilter = f"
+                    :class="['text-[9px] px-2 py-1 rounded border', currentFilter === f ? 'bg-gray-800 text-white border-gray-800' : 'border-gray-400 text-gray-500']">{{ f }}</button>
+            </div>
+            <div class="flex justify-between items-center bg-black/5 p-2 rounded">
+                <div class="flex items-center gap-2 cursor-pointer" @click="toggleSelectAll">
+                    <div :class="['custom-checkbox', isAllSelected ? 'checked' : '']"></div>
+                    <span class="text-[10px] text-gray-600 uppercase font-bold">全选 ({{ filteredInbox.length }})</span>
+                </div>
+                <button v-if="selectedMailIds.length > 0" @click="showBurnConfirm = true" class="text-[10px] text-red-800 font-bold underline">批量焚烧 ({{ selectedMailIds.length }})</button>
+            </div>
+        </div>
+        <div class="flex-grow space-y-4 overflow-y-auto no-scrollbar">
+            <div v-for="mail in filteredInbox" :key="mail.id" class="flex items-center gap-3 bg-[#f4f1ea] p-4 rounded shadow-sm transition-all" :class="[burningIds.includes(mail.id) ? 'burning-item' : '']">
+                <div :class="['custom-checkbox flex-shrink-0', selectedMailIds.includes(mail.id) ? 'checked' : '']" @click="toggleSelect(mail.id)"></div>
+                <div @click="openMail(mail)" class="flex-grow flex justify-between items-center overflow-hidden">
+                    <div>
+                        <p class="text-[9px] text-gray-400">来自: {{ mail.sender_id === myId ? '过去的自己' : mail.sender_id }}</p>
+                        <p class="text-xs mt-1 truncate italic text-gray-600">{{ mail.content }}</p>
+                    </div>
+                    <div :class="['wax-seal', mail.is_read ? 'broken' : '']">时光</div>
+                </div>
+            </div>
+        </div>
+        <div v-if="showBurnConfirm" class="absolute inset-0 bg-black/60 z-[70] flex items-center justify-center p-10">
+            <div class="bg-[#f4f1ea] p-8 rounded-xl text-center shadow-2xl">
+                <p class="text-sm mb-8 leading-loose text-[#5d4037]">确认点火吗？</p>
+                <div class="flex flex-col gap-3">
+                    <button @click="executeBatchBurn" class="w-full py-3 bg-[#8b0000] text-white rounded text-xs tracking-widest uppercase">确认点火</button>
+                    <button @click="showBurnConfirm = false" class="w-full py-2 text-[10px] text-gray-500">取消</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section v-if="currentPage === 4" :class="['h-full paper-bg p-10 pt-24 flex flex-col relative', isBurning ? 'burning-item' : '']">
+        <button @click="currentPage = 3" class="absolute top-12 left-8 text-xs text-gray-400">放回信封</button>
+        <div class="flex-grow">
+            <div class="text-[9px] text-gray-400 mb-10 leading-relaxed tracking-widest uppercase">To: {{ myId }}<br>Time: {{ activeMail?.deliver_at }}</div>
+            <p class="text-lg italic leading-relaxed text-[#333]">{{ activeMail?.content }}</p>
+            <div class="text-right text-[10px] text-gray-400 mt-24 leading-relaxed">落款: {{ activeMail?.sender_id === myId ? '过去的自己' : activeMail?.sender_id }}<br>{{ activeMail?.created_at }}</div>
+        </div>
+        <button @click="showSingleBurnConfirm = true" class="mb-12 w-full py-4 bg-black text-white rounded-full text-[10px] tracking-[0.3em] uppercase">焚烧</button>
+        <div v-if="showSingleBurnConfirm" class="absolute inset-0 bg-black/60 z-[70] flex items-center justify-center p-10 text-center">
+            <div class="bg-[#f4f1ea] p-8 rounded-xl shadow-2xl">
+                <p class="text-sm mb-8 text-[#5d4037]">此信件一旦点火，将化为灰烬。</p>
+                <button @click="burnEffect" class="w-full py-3 bg-[#8b0000] text-white rounded text-xs tracking-widest uppercase">确认点火</button>
+                <button @click="showSingleBurnConfirm = false" class="mt-4 w-full py-2 text-[10px] text-gray-500">取消</button>
+            </div>
+        </div>
+    </section>
+
+    <section v-if="currentPage === 5" class="h-full bg-[#dccdb4] p-10 pt-24 flex flex-col relative">
+        <button @click="currentPage = 1" class="absolute top-12 left-8 text-xs text-gray-400">返回</button>
+        <div class="bg-white/30 p-8 rounded-3xl mt-10">
+            <label class="text-[10px] text-gray-500 uppercase tracking-widest mb-4 block">唯一收件人 ID</label>
+            <div v-if="myTargetId && !isEditingContact" class="flex flex-col gap-4">
+                <div class="flex items-center justify-between bg-black/5 p-4 rounded border border-black/10">
+                    <div class="flex flex-col">
+                        <span class="text-[8px] text-gray-400 uppercase">当前绑定</span>
+                        <span class="text-sm font-bold tracking-wider italic text-gray-800">{{ myTargetId }}</span>
+                    </div>
+                    <button @click="isEditingContact = true; tempContact = myTargetId" class="text-[9px] px-3 py-1 border border-gray-600 rounded-full opacity-60 text-[#5d4037]">更换</button>
+                </div>
+            </div>
+            <div v-if="!myTargetId || isEditingContact" class="flex flex-col gap-4">
+                <input v-model="tempContact" type="text" class="w-full bg-transparent border-b border-gray-400 py-2 focus:outline-none text-sm italic text-[#5d4037]" placeholder="输入 ID">
+                <div class="flex gap-2">
+                    <button @click="saveContact" class="flex-grow py-2 bg-gray-800 text-white text-[10px] rounded tracking-widest">保存</button>
+                    <button v-if="myTargetId" @click="isEditingContact = false" class="px-4 py-2 border border-gray-400 text-[10px] rounded text-gray-500">取消</button>
+                </div>
+            </div>
+        </div>
+        <div class="mt-auto text-center mb-10"><button @click="signOut" class="text-[10px] text-red-800 underline opacity-40">注销账号</button></div>
+    </section>
+
+    <div v-if="isSending" class="absolute inset-0 bg-black/80 z-[100] flex flex-col items-center justify-center p-12 text-center">
+        <div class="animate-bounce mb-6"><div class="wax-seal mx-auto">时光</div></div>
+        <p class="text-white text-xs tracking-widest leading-loose">信鸽飞向时光隧道...</p>
+    </div>
+</div>
+
+<script>
+// --- 已填入您的 Supabase 配置 ---
+const SB_URL = 'https://yrbusnigzrxxgpsszvfk.supabase.co'; 
+const SB_KEY = 'sb_publishable_iH0XkxxgcCQd9_uMKDhKlQ_zTVmcUQF';
+const supabaseClient = supabase.createClient(SB_URL, SB_KEY);
+
+const { createApp, ref, computed, onMounted } = Vue;
+createApp({
+    setup() {
+        const currentPage = ref(2); 
+        const myId = ref("aprilqian");
+        const myTargetId = ref("");
+        const tempContact = ref("");
+        const isEditingContact = ref(false);
+        const hasSentToday = ref(false);
+        const isSending = ref(false);
+        const isEnveloping = ref(false);
+        const isBurning = ref(false);
+        const burningIds = ref([]);
+        const showBurnConfirm = ref(false);
+        const showSingleBurnConfirm = ref(false);
+        const draftContent = ref("");
+        const activeMail = ref(null);
+        const currentFilter = ref('全部');
+        const selectedMailIds = ref([]);
+        const selectedRecipient = ref("自己");
+        const inbox = ref([]);
+        const timePick = ref({ y: 2026, m: 1, d: 30, h: 12, min: 0 });
+
+        // 获取关系绑定
+        const fetchRelation = async () => {
+            try {
+                const { data } = await supabaseClient.from('relations').select('target_id').eq('user_id', myId.value).single();
+                if (data) myTargetId.value = data.target_id;
+            } catch(e) {}
+        };
+
+        // 获取信箱 (Debug修复：确保进入逻辑时关闭加载动画)
+        const fetchInbox = async () => {
+            isSending.value = false; 
+            currentPage.value = 3;
+            const now = new Date().toISOString();
+            const { data } = await supabaseClient.from('letters')
+                .select('*')
+                .eq('receiver_id', myId.value)
+                .eq('is_burned', false)
+                .lte('deliver_at', now)
+                .order('created_at', { ascending: false });
+            if (data) inbox.value = data;
+        };
+
+        const filteredInbox = computed(() => {
+            if (currentFilter.value === '全部') return inbox.value;
+            if (currentFilter.value === '自己') return inbox.value.filter(m => m.sender_id === myId.value);
+            return inbox.value.filter(m => m.sender_id !== myId.value);
+        });
+
+        const isAllSelected = computed(() => filteredInbox.value.length > 0 && selectedMailIds.value.length === filteredInbox.value.length);
+        const toggleSelectAll = () => { if (isAllSelected.value) selectedMailIds.value = []; else selectedMailIds.value = filteredInbox.value.map(m => m.id); };
+        const toggleSelect = (id) => { const idx = selectedMailIds.value.indexOf(id); if (idx > -1) selectedMailIds.value.splice(idx, 1); else selectedMailIds.value.push(id); };
+
+        const isMutual = ref(false); 
+
+        // 寄信逻辑：Debug修复状态重置
+        const handleFinalSend = async () => {
+            const targetDate = new Date(timePick.value.y, timePick.value.m - 1, timePick.value.d, timePick.value.h, timePick.value.min);
+            if (targetDate <= new Date()) { alert("时光信箱只能寄往未来。"); return; }
+            
+            isEnveloping.value = false;
+            isSending.value = true;
+
+            const targetRecipient = selectedRecipient.value === "自己" ? myId.value : selectedRecipient.value;
+
+            const { error } = await supabaseClient.from('letters').insert([{
+                sender_id: myId.value,
+                receiver_id: targetRecipient,
+                content: draftContent.value,
+                deliver_at: targetDate.toISOString()
+            }]);
+
+            if (error) { 
+                alert("由于连接问题，信鸽未能起飞。请检查数据库连接。"); 
+                isSending.value = false; 
+                return; 
+            }
+
+            setTimeout(() => {
+                isSending.value = false;
+                hasSentToday.value = true;
+                draftContent.value = "";
+                currentPage.value = 1;
+            }, 2500);
+        };
+
+        const openMail = async (mail) => {
+            activeMail.value = mail;
+            currentPage.value = 4;
+            if (!mail.is_read) {
+                mail.is_read = true;
+                await supabaseClient.from('letters').update({ is_read: true }).eq('id', mail.id);
+            }
+        };
+
+        const executeBatchBurn = async () => {
+            showBurnConfirm.value = false;
+            burningIds.value = [...selectedMailIds.value];
+            await supabaseClient.from('letters').update({ is_burned: true }).in('id', burningIds.value);
+            setTimeout(() => {
+                inbox.value = inbox.value.filter(m => !burningIds.value.includes(m.id));
+                selectedMailIds.value = [];
+                burningIds.value = [];
+            }, 2000);
+        };
+
+        const burnEffect = async () => {
+            showSingleBurnConfirm.value = false;
+            isBurning.value = true;
+            await supabaseClient.from('letters').update({ is_burned: true }).eq('id', activeMail.value.id);
+            setTimeout(() => {
+                inbox.value = inbox.value.filter(m => m.id !== activeMail.value.id);
+                isBurning.value = false;
+                currentPage.value = 3;
+            }, 2000);
+        };
+
+        const saveContact = async () => {
+            const { error } = await supabaseClient.from('relations').upsert({ user_id: myId.value, target_id: tempContact.value });
+            if (!error) { myTargetId.value = tempContact.value; isEditingContact.value = false; }
+        };
+
+        const stepToEnvelope = () => { if(draftContent.value) isEnveloping.value = true; };
+        const signOut = () => { if(confirm("确定注销吗？")) location.reload(); };
+
+        onMounted(() => { 
+            isSending.value = false; // 初始确保加载层关闭
+            fetchRelation(); 
+        });
+
+        return {
+            currentPage, myId, myTargetId, tempContact, isEditingContact, hasSentToday, isSending, isEnveloping, isBurning, burningIds,
+            draftContent, inbox, activeMail, isMutual, currentFilter, selectedMailIds, filteredInbox, isAllSelected,
+            showBurnConfirm, showSingleBurnConfirm, selectedRecipient, timePick,
+            toggleSelect, toggleSelectAll, executeBatchBurn, stepToEnvelope, handleFinalSend, openMail, burnEffect, saveContact, signOut, fetchInbox
+        }
+    }
+}).mount('#app')
+</script>
+</body>
+</html>
